@@ -55,15 +55,13 @@ local function save(id,urls)
 end
 local path=save("1",{"a","b"})
 assert(path:match("%.kepub%.epub$"))
-local size=m.attributes(path)
 local original=archive.files["chapter_001.xhtml"]
 local recovered=e:extractChaptersFromEPUB(path)
 assert(recovered[1].content:find(chapters[1].content,1,true))
 chapters=recovered;chapters[3]={title="Three",content="<p>More content.</p>"}
 format="epub"
 assert(save("1",{"a","b","c"})==path)
-assert(size==m.attributes(path))
 assert(archive.files["title.xhtml"]:find('href="chapter_002.xhtml"',1,true))
 assert(not archive.files["chapter_001.xhtml"]:find('koboSpan[^>]*><span class="koboSpan"'))
 assert(save("2",{"a","b","c"}):match("2%.epub$"))
-print("Read-only chapter lookup, format retention, archive size and resume link passed")
+print("Read-only chapter lookup, format retention, and resume link passed")

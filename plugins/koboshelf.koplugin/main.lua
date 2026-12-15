@@ -1,6 +1,6 @@
 local Widget = require("ui/widget/widget")
 local UI = require("ui/uimanager")
-local Event = require("ui/event")
+local Home = require("rrhome")
 local Dialog = require("ui/widget/buttondialog")
 local Menu = require("ui/widget/menu")
 local Network = require("ui/network/manager")
@@ -173,7 +173,7 @@ function Shelf:filterMenu(redraw)
     return menu("Filters · tap to cycle",rows)
 end
 
-local tabs={"Discover","Search","Saved","Library","Downloads"}
+local tabs={"Home","Discover","Saved","Library","Downloads"}
 local function downloadLabel(rr)
     local count=rr._active_story and 1 or 0
     for _,job in ipairs(rr._download_queue or {}) do
@@ -205,17 +205,15 @@ function Shelf:remember()
     UI:close(m)
     self.resultsMenu=nil
 end
-function Shelf:switch(tab,fresh)
+function Shelf:switch(tab)
     local rr=self.rr
-    local old=self.resultsMenu
-    if old and not old.closed and tab==self.list.tab and not fresh then
-        if tab=="Discover" then return self:discover(old) end
-        if tab=="Search" then return self:findBooks() end
+    if tab=="Home" then
+        self:remember()
+        return self:showHome()
     end
-    local view=self.views[tab]
-    if tab=="Discover" and not view then return self:discover(old) end
+    if tab=="Discover" and self.resultsMenu and not self.resultsMenu.closed and self.list.tab==tab then return end
     self:remember()
-    view=self.views[tab]
+    local view=self.views[tab]
     self:reset()
     if tab=="Saved" then
         self:openSaved()
@@ -227,14 +225,21 @@ function Shelf:switch(tab,fresh)
             self.list=view.list
             self.filters=view.filters
         else
-            self.list={tab="Search",title="Search",books={},page=0,seen={}}
+            self.list=Home.risingList(self)
+            if #self.list.books==0 then self.list.url=nil;self.list.title="Discover" end
         end
         self:results()
     end
     if view and (view.page or 1)>1 then
         self.resultsMenu:onGotoPage(math.min(view.page,self.resultsMenu.page_num))
     end
-    if tab=="Search" and not self.list.url and not fresh then self:findBooks() end
+end
+function Shelf:clearSearch()
+    if not self.list.query then return end
+    local previous=self.list.feedView
+    self:remember()
+    self.views.Discover=previous
+    self:switch("Discover")
 end
 function Shelf:findBooks()
     local d
@@ -243,9 +248,9 @@ function Shelf:findBooks()
             choice("Cancel",function() UI:close(d) end),
             {text="Search",is_enter_default=true,callback=function()
                 local q=d:getInputText():match("^%s*(.-)%s*$")
-                if q=="" then return end
                 UI:close(d)
-                self:load{tab="Search",title=q,query=q,url=base.."/fictions/search?title="..util.urlEncode(q),
+                if q=="" then return self:clearSearch() end
+                self:load{tab="Discover",title="Search results",query=q,url=base.."/fictions/search?title="..util.urlEncode(q),
                     books={},seen={},page=0}
             end},
         }}}
@@ -291,7 +296,13 @@ function Shelf:load(list,old)
             list.page=page
             local pageBefore=old and old.page
             self:remember()
-            if not old then self:reset() end
+            if not old then
+                if list.query then
+                    local previous=self.views.Discover
+                    list.feedView=previous and (previous.list.feedView or previous)
+                end
+                self:reset()
+            end
             self.list=list
             self:results()
             if pageBefore and pageBefore>1 then
@@ -455,6 +466,7 @@ local function storyMenu(shelf, list, visible, missing, redraw)
         self.content_group:resetLayout()
         self:_recalculateDimen()
         local buttons={}
+        local rows={buttons}
         local rr=shelf.rr
         local function add(label,fn)
             buttons[#buttons+1]={text=label,font_size=14,callback=fn}
@@ -468,7 +480,22 @@ local function storyMenu(shelf, list, visible, missing, redraw)
             if not list.saved and list.url then
                 add("Filters",function() shelf:filterMenu(function() redraw(self) end) end)
             end
-            if list.tab=="Search" and list.url then
+            if list.tab=="Discover" then
+                local search={text=list.query or "Search Royal Road…",font_size=14,
+                    align="left",callback=function() shelf:findBooks() end}
+                local action={text=list.query and "Clear" or "Feeds ▾",font_size=14,
+                    width=math.floor(self.inner_dimen.w*0.26),callback=function()
+                        if list.query then shelf:clearSearch() else shelf:discover(self) end
+                    end}
+                rows={{search,action},buttons}
+                if not list.url then
+                    add("Rising Stars",function() Home.showRising(shelf) end)
+                elseif #visible>0 and not list.query then
+                    add("Covers",function() shelf:detail(visible,(self.page-1)*self.perpage+1,true) end)
+                end
+                if list.url then
+                    add("Load more",function() shelf:load(list,self) end)
+                end
                 add("Sort",function()
                     local opts={}
                     for _,mode in ipairs(require("royalroad/sorting").SEARCH_SORT_MODES) do
@@ -478,21 +505,16 @@ local function storyMenu(shelf, list, visible, missing, redraw)
                             redraw(self)
                         end,list.sort==mode.key and "✓" or nil)
                     end
-                    menu("Sort search results",opts)
+                    menu("Sort stories",opts)
                 end)
             elseif #visible>0 then
                 add("Covers",function() shelf:detail(visible,(self.page-1)*self.perpage+1,true) end)
             elseif list.saved then
                 add("Browse stories",function() shelf:switch("Discover") end)
-            elseif list.url then
-                add("Reset filters",function() shelf:reset();redraw(self) end)
             end
-            if not list.saved and list.url then add("Load more",function() shelf:load(list,self) end) end
-            if list.tab=="Discover" then add("Feeds ▾",function() shelf:discover(self) end)
-            elseif list.tab=="Search" then add("New search",function() shelf:findBooks() end) end
         end
         self.nav=navBar(shelf,list,Buttons,self.inner_dimen.w)
-        local bar=Buttons:new{width=self.inner_dimen.w,buttons={buttons}}
+        local bar=Buttons:new{width=self.inner_dimen.w,buttons=rows}
         table.insert(self.item_group,bar)
         table.insert(self.item_group,rule(self.inner_dimen.w))
         local room=self.available_height-bar:getSize().h-self.nav:getSize().h-2*px(1)
@@ -506,7 +528,7 @@ local function storyMenu(shelf, list, visible, missing, redraw)
         local used=math.max(0,math.min(self.perpage,#visible-first+1))*height
         if #visible==0 then
             local hint=({Library=list.filtered and "No matches. Tap Find to clear your search." or "Downloaded books will appear here.",Downloads=rr._last_result or "Your download queue is empty.",
-                Saved="Open a story and tap Save for later.",Search=not list.url and "Search for a story by title." or nil})[list.tab]
+                Saved="Open a story and tap Save for later.",Discover=not list.url and "Search by title or choose a feed to start browsing." or nil})[list.tab]
                 or "No matches. Change filters or load more stories."
             local msg=Box:new{width=self.inner_dimen.w-px(40),face=Font:getFace("cfont",18),text=hint,alignment="center"}
             local gap=math.max(0,math.floor((room-msg:getSize().h)/2))
@@ -541,7 +563,6 @@ local function storyMenu(shelf, list, visible, missing, redraw)
                 {choice("Brightness and warmth",function() UI:close(d);require("device"):showLightDialog() end)},
                 {choice("Book format",function() UI:close(d);shelf:formatOptions() end)},
                 {choice("Download queue",function() UI:close(d); shelf.rr:showDownloadStatus() end)},
-                {choice("Search Royal Road",function() UI:close(d); shelf:switch("Search") end)},
                 {choice("Cover cache",function() UI:close(d); shelf:coverOptions() end)},
                 {choice("Back to results",function() UI:close(d) end)},
             }}
@@ -741,6 +762,7 @@ function Shelf:detail(books,i,carousel,origin)
         end
         local function back()
             close()
+            if source and source==self.home then source.refresh() end
             if source and source.fillCovers and not source.closed then
                 source.coverChanged=true
                 UI:scheduleIn(0.3,function() source:fillCovers() end)
@@ -749,7 +771,7 @@ function Shelf:detail(books,i,carousel,origin)
         end
         page.onBack=back
         page.onClose=back
-        local nav={choice("‹  Back to list",back)}
+        local nav={choice(source and source==self.home and "‹  Home" or "‹  Back to list",back)}
         if carousel then
             local function move(j) close(); self:detail(books,j,true,source) end
             if i>1 then nav[#nav+1]=choice("Previous",function() move(i-1) end) end
@@ -850,6 +872,7 @@ function Shelf:detail(books,i,carousel,origin)
             V:new{align="left",header,rule(w),view,rule(w),footer}}
         page.onCloseWidget=function(this) this:free(true) end
         UI:show(page)
+        Home.record(self,r,d)
         UI:setDirty(page,"full")
     end
     local tracked=(rr.downloaded_stories or {})[r.id]
@@ -933,64 +956,18 @@ function Shelf:init()
             self:detail({r},1,false,source)
         end
         rr.openShelfDiscover=function() self:discover() end
-        if os.getenv("RR_KOBO_SHELF")~="1" or self.ui.document then return end
-        rr:_loadQueue()
-        local function summary()
-            local state=rr._active_story
-            local n=#(rr._download_queue or {})
-            if state then
-                return "Downloads   ·   "..#state.chapters_data.." / "..state.total_chapters.." chapters   ·   "..n.." waiting"
-            end
-            if n>0 then return "Download queue   ·   "..n.." waiting" end
-            return "Download queue   ·   Empty"
-        end
-        local function counts()
-            local books,saved=0,0
-            for _,r in pairs(rr.downloaded_stories or {}) do if not r.missing then books=books+1 end end
-            for _ in pairs(self.saved) do saved=saved+1 end
-            return "My library   ·   "..books,"Saved   ·   "..saved
-        end
-        local function shortcut(index)
-            local feed=feeds[index]
-            return choice(feed[1],function()
-                self:load{title=feed[1],url=base.."/fictions/"..feed[2],books={},seen={},page=0}
-            end)
-        end
-        local function action(id,text,cb) return {id=id,text=text,callback=cb} end
-        local library,saved=counts()
-        local d
-        d=Dialog:new{title="Royal Road",title_align="center",use_info_style=false,buttons={
-            {choice("Search stories",function() self:switch("Search") end),choice("Brightness",function() require("device"):showLightDialog() end)},
-            {shortcut(1),shortcut(2)},
-            {shortcut(3),choice("All lists",function() self:discover() end)},
-            {},
-            {action("saved",saved,function() self:switch("Saved") end),action("library",library,function() self:switch("Library") end)},
-            {action("queue",summary(),function() self:switch("Downloads") end)},
-            {choice("Check for updates",function() rr:checkForUpdates() end),choice("Add by URL or ID",function() rr:downloadStory() end)},
-            {choice("Book format",function() self:formatOptions() end),choice("Cover cache",function() self:coverOptions() end)},
-            {choice("Return to Kobo",function()
-                if rr._download_active then return rr:showDownloadStatus() end
-                self:prepareImport()
-                UI:close(d)
-                UI:broadcastEvent(Event:new("Exit"))
-            end)},
-        }}
-        UI:show(d)
-        local function refresh()
-            if not UI:isWidgetShown(d) then return end
-            if UI:getNthTopWidget()==d then
-                local lib,bookmarks=counts()
-                for id,text in pairs({library=lib,saved=bookmarks,queue=summary()}) do
-                    local button=d:getButtonById(id)
-                    if button and button.text~=text then
-                        button:setText(text,button.width)
-                        UI:setDirty(d,"ui")
-                    end
-                end
-            end
-            UI:scheduleIn(4,refresh)
-        end
-        UI:scheduleIn(4,refresh)
+        if os.getenv("RR_KOBO_SHELF")=="1" and not self.ui.document then self:showHome() end
     end)
+end
+function Shelf:showHome()
+    if self.home and not self.home.closed then return self.home.refresh() end
+    local rr=self.rr
+    rr:_loadQueue()
+    self.recent=self.store:readSetting("recent",{})
+    Home.show(self,function(book,w,h)
+        return coverWidget(localCover(rr,book),w,h)
+    end,function()
+        return navBar(self,{tab="Home"},require("ui/widget/buttontable"),require("device").screen:getWidth())
+    end,downloadLabel)
 end
 return Shelf

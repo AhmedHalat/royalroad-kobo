@@ -72,6 +72,7 @@ for k,v in pairs(load("plugins/royalroad.koplugin/royalroad/search_ui.lua")) do 
 modules["royalroad/urls"]=load(dir.."urls.lua")
 modules.rrshelfui=load("plugins/koboshelf.koplugin/rrshelfui.lua")
 modules.rrcovers=load("plugins/koboshelf.koplugin/rrcovers.lua")
+modules.rrhome=load("plugins/koboshelf.koplugin/rrhome.lua")
 modules.rrlibrary=load("plugins/koboshelf.koplugin/rrlibrary.lua")
 local p=load("plugins/koboshelf.koplugin/main.lua")
 local sample=[[<div class="fiction-list-item"><h2><a href="/fiction/42/star">Stars &amp; Dust</a></h2>
@@ -93,20 +94,122 @@ function rr:showDownloadStatus()called="status" end
 function rr:_loadQueue() self._download_queue={} end
 rr.downloaded_stories={}
 p.ui={royalroad=rr}
+local tick
+local schedule=m.scheduleIn
+function m:scheduleIn(delay,fn) tick=fn end
+function m:isWidgetShown(d) return d==p.home end
+function m:getNthTopWidget() return top() end
+function m:free() end
+local fill=rr.fetchChapterAsync
+local requests=0
+function rr:fetchChapterAsync(url,cb)
+    assert(url:find("rising%-stars"));requests=requests+1;cb(sample)
+end
 p:init()
+m.scheduleIn=schedule
+local function refreshHome()
+    m.scheduleIn=function(_,delay,fn) tick=fn end
+    tick()
+    m.scheduleIn=schedule
+end
+local function homeRow(name)
+    assert(top()==p.home)
+    for index,widget in ipairs(top()[1][1]) do
+        if widget.buttons and widget.buttons[1][1].text:find(name,1,true) then
+            return widget.buttons[1],index
+        end
+    end
+end
+local function homeButton(name,col)
+    local buttons=assert(homeRow(name))
+    buttons[col].callback()
+end
+local function homeTiles(name)
+    local _,index=homeRow(name)
+    return top()[1][1][index+1][1]
+end
+local function rules()
+    local count=0
+    for _,widget in ipairs(top()[1][1]) do
+        if widget.style=="solid" then
+            assert(widget.dimen.h>=2 and widget.dimen.w==m:getWidth())
+            count=count+1
+        end
+    end
+    return count
+end
+assert(top().covers_fullscreen and #p.recent==0 and requests==0)
+local online=m.isOnline
+function m:isOnline() return false end
+assert(not homeRow("Your books") and homeRow("Rising Stars") and rules()==4)
+rr.downloaded_stories={
+    ["91"]={epub_path="local.epub",title="Local",last_update=12},
+    ["92"]={epub_path="second.epub",title="Second",last_update=14},
+    ["93"]={epub_path="missing.epub",title="Missing",missing=true},
+}
+p.saved["91"]={id="91",title="Local"}
+p.saved["94"]={id="94",title="Saved"}
+p.home.changed=true
+refreshHome()
+assert(rules()==5 and homeRow("Your books")[2].text:find("Library"))
+local personal=homeTiles("Your books")
+assert(#personal==3 and #p.recent==0)
+local function tileTitle(tile) return tile[1][1][3].text end
+assert(tileTitle(personal[1])=="Second" and tileTitle(personal[2])=="Local" and tileTitle(personal[3])=="Saved")
+rr.downloaded_stories={}
+p.home.changed=true
+refreshHome()
+assert(#homeTiles("Your books")==2 and homeRow("Your books")[2].text:find("Saved"))
+p.saved["91"]=nil;p.saved["94"]=nil
+p.home.changed=true
+refreshHome()
+assert(not homeRow("Your books"))
+print("Visible horizontal rules, local library and saved fallbacks, deduplication and empty shelf removal passed")
+refreshHome();assert(requests==0)
+m.isOnline=online
+rr._download_active=true
+rr._active_story={chapters_data={"one"},total_chapters=5}
+refreshHome()
+assert(requests==0 and p.home.status:find("1 / 5",1,true))
+local frame=p.home[1]
+rr._active_story.chapters_data[2]="two"
+refreshHome()
+assert(p.home[1]==frame and p.home.progress.text:find("2 / 5",1,true))
+rr._active_story=nil;rr._download_active=false
+refreshHome();refreshHome()
+assert(requests==1 and #p.home.rising==2)
+rr.fetchChapterAsync=fill
 local function tap(i,j)top().buttons[i][j or 1].callback()end
 local function pick(i)top():onMenuSelect(top().item_table[i])end
-tap(8);tap(2);assert(settings.rr_new_format=="kepub");m:close(top())
-tap(8);tap(1);assert(settings.rr_new_format=="epub");m:close(top())
-tap(2,1);assert(called:find("rising%-stars"));top():onReturn()
-tap(3,2)
+homeButton("Light",2);pick(3);tap(2);assert(settings.rr_new_format=="kepub");m:close(top())
+homeButton("Light",2);pick(3);tap(1);assert(settings.rr_new_format=="epub");m:close(top())
+homeTiles("Rising Stars")[1]:onOpenStory()
+assert(#settings.recent==1 and settings.recent[1].id=="42")
+top():onBack();refreshHome()
+homeTiles("Your books")[1]:onOpenStory()
+top():onBack();assert(#settings.recent==1)
+homeButton("Your books",2);assert(top().title=="Recently viewed");top():onReturn()
+for id=1,14 do
+    modules.rrhome.record(p,{id=tostring(id),job={}}, {title="Book "..id,chapters={"private"},tags={}})
+end
+assert(#settings.recent==12 and settings.recent[1].id=="14" and settings.recent[12].id=="3")
+assert(not settings.recent[1].job and not settings.recent[1].chapters)
+homeButton("Light",2);pick(5)
+local clear=top();m:close(clear);clear.ok_callback();refreshHome()
+assert(#settings.recent==0 and #p.recent==0)
+homeButton("Rising Stars",1);assert(p.list.title=="Rising Stars" and #p.list.books==2);top():onReturn()
+print("Full-screen home, background Rising Stars, progress, recent tiles and deduplication passed")
 for i,slug in ipairs({"rising-stars","best-rated","weekly-popular","latest-updates","complete"})do
- tap(i);assert(called=="https://www.royalroad.com/fictions/"..slug)
+ homeButton("Rising Stars",2);tap(i);assert(called=="https://www.royalroad.com/fictions/"..slug)
  assert(#p.list.books==2 and p.list.books[1].title=="Stars & Dust")
  assert(p.list.books[1].chapters==1250 and p.list.books[1].rating==4.6)
  if i<5 then top():onReturn()end
 end
-local function bar(i)top().item_group[1].buttons[1][i].callback()end
+local function bar(i)
+    local rows=top().item_group[1].buttons
+    rows[#rows][i].callback()
+end
+local function searchBar(i)top().item_group[1].buttons[1][i].callback()end
 assert(top().item_group[3].story.author=="J. Rivers")
 assert(top().item_group[3].story.synopsis=="A moon rises.")
 assert(top().item_group[3].dimen.h>200)
@@ -247,12 +350,18 @@ rr._active_story={story_title="Active",fiction_id="84",chapters_data={"one"},tot
 nav(5);assert(#p.list.books==3 and top().nav.buttons[1][5].text:find("Downloads 2"))
 pick(1);assert(called=="status")
 rr._download_queue={};rr._active_story=nil
-nav(2);tap(1,1);assert(p.list.tab=="Search" and #p.list.books==0)
-bar(1);tap(1,2);assert(p.list.query=="Stars" and #p.list.books==2)
-bar(2);pick(2);assert(top().item_table[1].text=="Moon")
-nav(1);assert(top().page==3 and p.list.tab=="Discover" and #stack==depth)
-nav(2);assert(p.list.sort=="title" and top().item_table[1].text=="Moon")
-nav(1);assert(top().page==3 and #stack==depth)
+nav(2);assert(top().page==3 and p.list.tab=="Discover")
+local feed,filters=p.list,p.filters
+assert(top().nav.buttons[1][1].text=="Home" and top().nav.buttons[1][2].font_bold)
+searchBar(1);tap(1,1);assert(p.list==feed and top().page==3)
+searchBar(1);tap(1,2);assert(p.list.query=="Stars" and #p.list.books==2 and p.list.tab=="Discover")
+bar(3);pick(2);assert(top().item_table[1].text=="Moon")
+nav(1);assert(top()==p.home and #stack==depth-1)
+homeButton("Home",2);assert(p.list.sort=="title" and top().item_table[1].text=="Moon")
+searchBar(1);tap(1,2);assert(p.list.query=="Stars")
+searchBar(2);assert(p.list==feed and p.filters==filters and top().page==3 and #stack==depth)
+nav(1);assert(top()==p.home);homeButton("Home",2);assert(top().page==3 and #stack==depth)
+print("Home first, Discover search, cancel, repeat search, sort, clear and feed restoration passed")
 top():onLeftButtonTap();tap(1);assert(called=="light")
 print("Five tabs, empty lists, library counts, queue badge, search, sorting, light and page restoration passed")
 local prev=top()
@@ -260,8 +369,8 @@ pick(10);header(1);assert(top()==prev and top().page==3)
 top():onGotoPage(1);bar(2);assert(top().covers_fullscreen)
 header(2);assert(body()[2][1].image and body()[2][3][1].text=="Moon")
 footer(1);assert(settings.stories["43"]);header(1)
-top():onReturn();tap(6);tap(6);assert(p.list.tab=="Downloads");top():onReturn();tap(5);pick(1);footer(3);assert(called=="43");header(1)
-top():onReturn();rr._download_active=true;tap(9);assert(called=="status")
+top():onReturn();homeButton("Home",5);assert(p.list.tab=="Downloads");top():onReturn();homeButton("Home",3);pick(1);footer(3);assert(called=="43");header(1)
+top():onReturn();rr._download_active=true;homeButton("Light",3);assert(called=="status")
 print("All five feeds, pagination, tag modes, thresholds, covers, saved books, download handoff and exit guard passed")
 local home=top()
 rr:showSearchResults("Stars",{{title="Moon",fiction_id="43"}},1,"default")

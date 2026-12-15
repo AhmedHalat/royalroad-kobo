@@ -23,25 +23,6 @@ function M:_lastKoboChapter(path,count)
     if ok then return index end
 end
 
--- Keep a bounded amount of room in a standard ZIP comment. Small appends
--- can then keep the byte count Kobo already recorded for this file.
-function M:_reserveSpace(tmp,previous)
-    local f=assert(io.open(tmp,"r+b"))
-    local size=f:seek("end")
-    local delta=previous and previous-size or -1
-    if delta<0 or delta>65535 then delta=60000 end
-    if not f:seek("end",-22) then f:close();error("Incomplete EPUB") end
-    local tail=f:read(22)
-    if tail:sub(1,4)~="PK\005\006" or tail:sub(-2)~="\0\0" then
-        f:close()
-        return false
-    end
-    assert(f:seek("end",-2))
-    local wrote=f:write(string.char(delta%256,math.floor(delta/256)),string.rep(" ",delta))
-    assert(f:close() and wrote,"Unable to finish EPUB archive")
-    return previous==size+delta
-end
-
 -- Wrap text runs without changing the source tags. Stable IDs let the Kobo
 -- renderer track locations across repeated chapter exports.
 function M:_kepubText(html)
@@ -683,7 +664,7 @@ function M:saveAsEPUB(fiction_id, story_title, author, chapters, cover_image, ch
         self:_addChapters(epub, chapters, kepub)
 
         epub:close()
-        self:_reserveSpace(tmp_filename,oldsize)
+        -- Keep the ZIP end record at EOF. Large comments break Kobo imports.
         local renamed, rename_err = os.rename(tmp_filename, filename)
         if not renamed then error("Failed to replace EPUB: " .. tostring(rename_err)) end
         return true

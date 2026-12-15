@@ -11,6 +11,7 @@ assert len(books)==2
 for book in books:
  with zipfile.ZipFile(book) as z:
   assert z.infolist()[0].filename=='mimetype' and z.infolist()[0].compress_type==0
+  assert not z.comment and book.read_bytes()[-22:-18]==b"PK\x05\x06"
   assert z.testzip() is None
   for name in z.namelist():
    if name.endswith(('.xhtml','.opf','.ncx','.xml')):

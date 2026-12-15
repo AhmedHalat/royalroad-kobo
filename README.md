@@ -2,16 +2,24 @@
 
 Browse Royal Road in KOReader, queue EPUB downloads, then read in Kobo’s native My Books interface.
 
-| Discover | Story details |
-| :---: | :---: |
-| [![Rising Stars with filters and four story cards](docs/discover.png)](docs/discover.png) | [![A story with synopsis, chapter list and download controls](docs/details.png)](docs/details.png) |
+| Home | Discover | Story details |
+| :---: | :---: | :---: |
+| [![Home with recent stories, Rising Stars and queue progress](docs/home.png)](docs/home.png) | [![Rising Stars with filters and four story cards](docs/discover.png)](docs/discover.png) | [![A story with synopsis, chapter list and download controls](docs/details.png)](docs/details.png) |
 
-*Illustrative previews with fictional books. These are mockups, and spacing and fonts may differ on the device. Select either image to enlarge it.*
+*Illustrative previews with fictional books. These are mockups, and spacing and fonts may differ on the device. Select an image to enlarge it.*
+
+## Home
+
+Launch **NickelMenu → Royal Road**. **Your books** shows up to three titles, starting with recent views and filling gaps with recently updated downloads and saved stories. If there are no personal titles, Rising Stars appears first. Tap a cover for details or **History** to see up to 12 recently viewed stories stored locally. **Settings → Clear recently viewed** clears that history without changing Saved or Library.
+
+Rising Stars loads in the background when online and idle. Tap its heading for the full list or **All lists** to choose another feed. The strip above the tabs shows download progress and opens the queue. When the queue is empty, it can show new chapters already downloaded to Library.
+
+Use **Light** to adjust brightness and warmth. **Settings** includes update checks, adding by URL or ID, book format and cover cache controls. Tap **Home** on the bottom bar to return without losing your page.
 
 ## From discovery to reading
 
 1. Open **NickelMenu → Royal Road**. Choose **Rising Stars** or open **All lists** for Best Rated, Popular This Week, Latest Updates and Completed Stories.
-2. Use **Filters** to include or exclude tags, set minimum ratings or chapter counts, and hide books you already have. **Load more** adds results while keeping your page.
+2. In **Discover**, tap **Search Royal Road** to enter a title. Tap the query to edit it, or **Clear** to restore the previous feed, filters and page. Use **Filters** to include or exclude tags, set minimum ratings or chapter counts, and hide books you already have. **Load more** adds results while keeping your page.
 3. Tap a book to see the synopsis and tags. **Chapters** opens the chapter list. Tap a chapter for an online preview, or choose **Save for later** to bookmark the story locally.
 4. Tap **Download**. The prefilled range selects every chapter. For a book with 120 chapters, `1-20` selects the first 20 and `20` selects chapters 101–120. **Keyboard** shows or hides the keys. Enter hides them. Only **Download** submits the selection.
 5. Keep browsing while the queue runs. Once downloads finish, use **Return to Kobo**, then **NickelMenu → Import books**. Open **My Books** to read with Kobo’s font, margin and brightness controls.
@@ -22,8 +30,8 @@ Lists show four stories per page in portrait and two in landscape. Tap anywhere 
 
 | Tab | What you can do |
 | --- | --- |
-| Discover | Switch feeds, filter stories and browse covers. |
-| Search | Find a title and sort by rating, title, word count or chapter count. |
+| Home | Reopen recent stories, browse Rising Stars and check download progress. |
+| Discover | Search by title, switch feeds, apply filters and sort by title, rating, word count or chapter count. |
 | Saved | Return to your local reading list without signing into Royal Road. |
 | Library | Find downloaded books by title or author, check for updates and resume incomplete books. |
 | Downloads | Watch chapter progress, pause, resume, reorder or cancel queued work. |
