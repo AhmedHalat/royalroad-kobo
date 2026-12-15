@@ -7,6 +7,112 @@ local util        = require("util")
 local _           = require("gettext")
 
 local M = {}
+-- Read only the bookmark for this local book, while Nickel is closed.
+function M:_lastKoboChapter(path,count)
+    if not path:match("^/mnt/onboard/") then return end
+    local db
+    local ok,index=pcall(function()
+        db=require("lua-ljsqlite3/init").open("/mnt/onboard/.kobo/KoboReader.sqlite","ro")
+        local id=("file://"..path):gsub("'","''")
+        local bookmark,read=db:rowexec("SELECT ChapterIDBookmarked,ReadStatus FROM content WHERE ContentType=6 AND ContentID='"..id.."' LIMIT 1")
+        if tonumber(read)==2 then return count end
+        local n=tonumber((tostring(bookmark):match("chapter_(%d+)%.xhtml")))
+        if n and n>0 and n<=count then return n end
+    end)
+    if db then pcall(function() db:close() end) end
+    if ok then return index end
+end
+
+-- Keep a bounded amount of room in a standard ZIP comment. Small appends
+-- can then keep the byte count Kobo already recorded for this file.
+function M:_reserveSpace(tmp,previous)
+    local f=assert(io.open(tmp,"r+b"))
+    local size=f:seek("end")
+    local delta=previous and previous-size or -1
+    if delta<0 or delta>65535 then delta=60000 end
+    if not f:seek("end",-22) then f:close();error("Incomplete EPUB") end
+    local tail=f:read(22)
+    if tail:sub(1,4)~="PK\005\006" or tail:sub(-2)~="\0\0" then
+        f:close()
+        return false
+    end
+    assert(f:seek("end",-2))
+    local wrote=f:write(string.char(delta%256,math.floor(delta/256)),string.rep(" ",delta))
+    assert(f:close() and wrote,"Unable to finish EPUB archive")
+    return previous==size+delta
+end
+
+-- Wrap text runs without changing the source tags. Stable IDs let the Kobo
+-- renderer track locations across repeated chapter exports.
+function M:_kepubText(html)
+    local paragraph,part=0,0
+    local skip=0
+    local out={}
+    local function span(s)
+        if paragraph==0 then paragraph=1 end
+        part=part+1
+        out[#out+1]=string.format('<span class="koboSpan" id="kobo.%d.%d">%s</span>',paragraph,part,s)
+    end
+    local function text(s)
+        if skip>0 or not s:find("%S") then out[#out+1]=s;return end
+        local pos=1
+        while true do
+            local _,endpos=s:find("[%.!?]+%s+",pos)
+            if not endpos then break end
+            span(s:sub(pos,endpos))
+            pos=endpos+1
+        end
+        if pos<=#s then span(s:sub(pos)) end
+    end
+    local pos=1
+    while pos<=#html do
+        local start=html:find("<",pos,true)
+        if not start then text(html:sub(pos));break end
+        text(html:sub(pos,start-1))
+        local stop,quote=start+1,nil
+        if html:sub(start,start+3)=="<!--" then
+            local endcomment=html:find("-->",stop,true)
+            if not endcomment then return html end
+            stop=endcomment+2
+        else
+            while stop<=#html do
+                local c=html:sub(stop,stop)
+                if quote then
+                    if c==quote then quote=nil end
+                elseif c=="'" or c=='"' then quote=c
+                elseif c==">" then break end
+                stop=stop+1
+            end
+        end
+        local tag=html:sub(start,stop)
+        local close,name=tag:match("^<(/?)([%w:]+)")
+        name=(name or ""):lower()
+        if name=="script" or name=="style" or name=="svg" or name=="math" or name=="pre" then
+            if close=="/" then skip=math.max(skip-1,0)
+            elseif not tag:match("/>$") then skip=skip+1 end
+        end
+        if skip==0 and close=="" and (name=="p" or name=="li" or name=="td" or name:match("^h[1-6]$")) then
+            paragraph=paragraph+1;part=0
+        end
+        out[#out+1]=tag
+        pos=stop+1
+    end
+    return table.concat(out)
+end
+function M:_kepubPage(page)
+    return (page:gsub("<body>(.*)</body>",function(body)
+        return '<body><div id="book-columns"><div id="book-inner">'..self:_kepubText(body)..'</div></div></body>'
+    end))
+end
+function M:_removeKepub(page)
+    page=page:gsub('<span class="koboSpan" id="kobo%.%d+%.%d+">([^<]*)</span>',"%1")
+    return (page:gsub('<body><div id="book%-columns"><div id="book%-inner">(.*)</div></div></body>',"<body>%1</body>"))
+end
+function M:_markForImport()
+    local flag=io.open("/mnt/onboard/.adds/koreader/settings/rr-import.pending","w")
+    if flag then flag:write("pending");flag:close() end
+end
+
 
 local _plugin_dir = debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$") or "."
 
@@ -195,12 +301,13 @@ function M:extractChaptersFromEPUB(epub_path)
     for i, filepath in ipairs(chapter_files) do
         local content = file_contents[filepath]
         if content then
+            content=self:_removeKepub(content)
             local title = content:match("<title>([^<]+)</title>")
-                       or content:match("<h2>([^<]+)</h2>")
+                       or content:match("<h[12]>([^<]+)</h[12]>")
                        or "Untitled Chapter"
             title = self:_decodeTitle(title)
 
-            local chapter_content = content:match('<div class="chapter">.-</h2>(.+)</div>%s*</body>')
+            local chapter_content = content:match('<div class="chapter">.-</h[12]>(.+)</div>%s*</body>')
             if not chapter_content then
                 chapter_content = content:match("<body>(.+)</body>")
             end
@@ -318,7 +425,7 @@ function M:_buildOPF(fiction_id, book_id, escaped_title, escaped_author, cover_i
     local has_cover    = cover_image and cover_image.data
     local cover_meta   = has_cover and '    <meta name="cover" content="cover"/>\n' or ""
     local cover_guide  = has_cover
-        and '\n  <guide>\n    <reference href="title.xhtml" title="Cover" type="cover"/>\n  </guide>'
+        and '\n  <guide>\n    <reference href="cover.xhtml" title="Cover" type="cover"/>\n  </guide>'
         or ""
     local modified_date = os.date("!%Y-%m-%dT%H:%M:%SZ")
 
@@ -403,7 +510,7 @@ function M:_buildContentsBlock(toc_entries)
 ]], table.concat(toc_entries, "\n"))
 end
 
-function M:_addChapters(epub, chapters)
+function M:_addChapters(epub, chapters, kepub)
     for i, chapter in ipairs(chapters) do
         local esc_ch        = self:escapeXML(chapter.title)
         local chapter_content = (chapter.content or "")
@@ -420,28 +527,81 @@ function M:_addChapters(epub, chapters)
 </head>
 <body>
   <div class="chapter">
-    <h2>%s</h2>
+    <h1>%s</h1>
     %s
   </div>
 </body>
 </html>]], esc_ch, esc_ch, chapter_content)
+        if kepub then chapter_xhtml=self:_kepubPage(chapter_xhtml) end
         epub:addFileFromMemory(string.format("chapter_%03d.xhtml", i), chapter_xhtml)
     end
+end
+
+-- The stock Kobo reader needs a conventional raster image on the first page.
+function M:_koboCover(cover)
+    if not cover or not cover.data then return nil end
+    local data = cover.data
+    if data:sub(1,2) == "\255\216" then
+        return { data=data, extension="jpg", mime_type="image/jpeg" }
+    end
+    if data:sub(1,8) == "\137PNG\r\n\26\n" then
+        return { data=data, extension="png", mime_type="image/png" }
+    end
+    local path, bitmap
+    local ok, result = pcall(function()
+        bitmap = assert(require("ui/renderimage"):renderImageData(data, #data, false))
+        path = assert(os.tmpname())
+        bitmap:writeJPG(path, 91)
+        local jpg = assert(util.readFromFile(path))
+        assert(jpg:sub(1,2) == "\255\216" and jpg:sub(-2) == "\255\217")
+        return { data=jpg, extension="jpg", mime_type="image/jpeg" }
+    end)
+    if path then os.remove(path) end
+    if bitmap then pcall(function() bitmap:free() end) end
+    if ok then return result end
+    logger.warn("Royal Road: cover conversion failed",result)
+    return nil
+end
+
+function M:_coverPage(ext)
+    return string.format([[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<head><title>Cover</title></head>
+<body epub:type="cover" style="margin:0;padding:0;text-align:center">
+<div style="margin:0;padding:0"><img src="cover.%s" alt="Cover" style="max-width:100%%;max-height:100%%;width:auto;height:auto"/></div>
+</body></html>]],ext)
 end
 
 function M:saveAsEPUB(fiction_id, story_title, author, chapters, cover_image, chapter_urls, cover_url, output_path, silent)
     self:ensureDownloadDir()
 
+    local previous=self.downloaded_stories[fiction_id]
     local filename
     if output_path then
         filename = output_path
     else
         local safe_title = util.getSafeFilename(story_title)
-        filename = string.format("%s/%s_%s.epub", self.download_dir, safe_title, fiction_id)
+        local fmt=G_reader_settings:readSetting("rr_new_format","epub")
+        local suffix=fmt=="kepub" and ".kepub.epub" or ".epub"
+        filename = string.format("%s/%s_%s%s", self.download_dir, safe_title, fiction_id,suffix)
+        if previous and previous.epub_path and lfs.attributes(previous.epub_path,"mode")=="file" then
+            filename=previous.epub_path
+        end
     end
 
     -- Build beside the real file and rename on success: the writer truncates its
     -- target, so a failure mid-write must never touch the existing book.
+    local kepub=filename:match("%.kepub%.epub$")~=nil
+    local oldsize=lfs.attributes(filename,"size")
+    local oldcount=previous and #(previous.chapter_urls or {}) or 0
+    local resume=oldsize and self:_lastKoboChapter(filename,oldcount)
+    if resume and previous and previous.chapter_urls and chapter_urls then
+        local target=previous.chapter_urls[resume]
+        resume=nil
+        for i,url in ipairs(chapter_urls) do if url==target then resume=i;break end end
+    end
+    cover_image = self:_koboCover(cover_image)
     local tmp_filename = filename .. ".tmp"
     local ok, result = pcall(function()
         local Archiver = require("ffi/archiver")
@@ -459,7 +619,9 @@ function M:saveAsEPUB(fiction_id, story_title, author, chapters, cover_image, ch
                             or nil
         local escaped_desc   = description and self:escapeXML(description) or nil
 
+        epub:setZipCompression("store")
         epub:addFileFromMemory("mimetype", "application/epub+zip")
+        epub:setZipCompression("deflate")
 
         local container_xml = [[<?xml version="1.0" encoding="UTF-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -483,21 +645,7 @@ function M:saveAsEPUB(fiction_id, story_title, author, chapters, cover_image, ch
         epub:addFileFromMemory("royalroad.css", CSS)
 
         if has_cover then
-            local img_w, img_h = 400, 600
-            local cover_xhtml = string.format([[<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
-<!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
-<head>
-  <title>Cover</title>
-</head>
-<body>
-  <div style="height: 100vh; text-align: center; padding: 0pt; margin: 0pt;">
-    <svg xmlns="http://www.w3.org/2000/svg" height="100%%" preserveAspectRatio="xMidYMid meet" version="1.1" viewBox="0 0 %d %d" width="100%%" xmlns:xlink="http://www.w3.org/1999/xlink">
-      <image width="%d" height="%d" xlink:href="cover.%s"/>
-    </svg>
-  </div>
-</body>
-</html>]], img_w, img_h, img_w, img_h, cover_image.extension)
+            local cover_xhtml = self:_coverPage(cover_image.extension)
             epub:addFileFromMemory("cover.xhtml", cover_xhtml)
             epub:addFileFromMemory("cover." .. cover_image.extension, cover_image.data)
         end
@@ -525,17 +673,24 @@ function M:saveAsEPUB(fiction_id, story_title, author, chapters, cover_image, ch
 %s</body>
 </html>]], escaped_title, escaped_title, escaped_author, desc_block, fiction_id, fiction_id,
             self:_buildContentsBlock(toc_entries))
+        if resume and chapters[resume] then
+            local link=string.format('<p><a href="chapter_%03d.xhtml">Continue at chapter %d</a></p>',resume,resume)
+            title_xhtml=title_xhtml:gsub("<body>",function() return "<body>"..link end,1)
+        end
+        if kepub then title_xhtml=self:_kepubPage(title_xhtml) end
         epub:addFileFromMemory("title.xhtml", title_xhtml)
 
-        self:_addChapters(epub, chapters)
+        self:_addChapters(epub, chapters, kepub)
 
         epub:close()
+        self:_reserveSpace(tmp_filename,oldsize)
         local renamed, rename_err = os.rename(tmp_filename, filename)
         if not renamed then error("Failed to replace EPUB: " .. tostring(rename_err)) end
         return true
     end)
 
     if ok and result then
+        self:_markForImport()
         if self._pending_descriptions then
             self._pending_descriptions[fiction_id] = nil
         end

@@ -1,27 +1,8 @@
-local Blitbuffer      = require("ffi/blitbuffer")
-local Button          = require("ui/widget/button")
 local ButtonDialog    = require("ui/widget/buttondialog")
-local ButtonTable     = require("ui/widget/buttontable")
-local CenterContainer = require("ui/widget/container/centercontainer")
-local Device          = require("device")
 local Font            = require("ui/font")
-local FrameContainer  = require("ui/widget/container/framecontainer")
-local Geom            = require("ui/geometry")
-local HorizontalGroup = require("ui/widget/horizontalgroup")
-local HorizontalSpan  = require("ui/widget/horizontalspan")
-local ImageWidget     = require("ui/widget/imagewidget")
 local InfoMessage     = require("ui/widget/infomessage")
 local InputDialog     = require("ui/widget/inputdialog")
-local InputText       = require("ui/widget/inputtext")
-local ProgressWidget  = require("ui/widget/progresswidget")
-local RenderImage     = require("ui/renderimage")
-local Size            = require("ui/size")
-local TextBoxWidget   = require("ui/widget/textboxwidget")
-local TextWidget      = require("ui/widget/textwidget")
-local TitleBar        = require("ui/widget/titlebar")
 local UIManager       = require("ui/uimanager")
-local VerticalGroup   = require("ui/widget/verticalgroup")
-local VerticalSpan    = require("ui/widget/verticalspan")
 local lfs             = require("libs/libkoreader-lfs")
 local logger          = require("logger")
 local socket          = require("socket")
@@ -278,7 +259,7 @@ function M:showChapterRangeDialog(fiction_id, story_title, author, chapter_urls,
         UIManager:show(InfoMessage:new{
             text    = T(_("Found: %1\nBy: %2\nChapters: %3-%4 of %5\n\nDownloading..."),
                         story_title, author or "Unknown", from_ch, to_ch, total_available),
-            timeout = 3,
+            timeout = 1,
         })
 
         UIManager:scheduleIn(SCHEDULE_DELAY, function()
@@ -286,157 +267,201 @@ function M:showChapterRangeDialog(fiction_id, story_title, author, chapter_urls,
         end)
     end
 
-    local screen_w = Device.screen:getWidth()
-    local dialog_w = math.floor(screen_w * 0.85)
-    local pad = Size.padding.large
-
-    local range_dialog
-    local input_text
-
-    local function closeDialog()
-        input_text:onCloseKeyboard()
-        UIManager:close(range_dialog)
-        -- The dialog is shown with a full refresh because the keyboard and the
-        -- cover image paint outside its own area; tearing it down needs the
-        -- same, or the partial refresh leaves the popup ghosted on e-ink.
+    -- InputDialog measures the keyboard and keeps its field and buttons above it.
+    -- Keep the title short so a long story name cannot push the field offscreen.
+    local dialog
+    local function close()
+        UIManager:close(dialog)
         UIManager:setDirty(nil, "full")
     end
-
-    local function onDownload()
-        local raw = input_text:getText():gsub("%s", "")
-        closeDialog()
-
-        local from_ch, to_ch
-        local range_from, range_to = raw:match("^(%d+)-(%d+)$")
-        if range_from and range_to then
-            from_ch = math.max(1, tonumber(range_from))
-            to_ch   = math.min(total_available, tonumber(range_to))
-        else
-            local n = tonumber(raw)
-            if n then
-                from_ch = math.max(1, total_available - n + 1)
-                to_ch   = total_available
-            else
-                from_ch = 1
-                to_ch   = total_available
-            end
+    local function download()
+        -- Read text, not getInputValue(): a numeric keyboard still accepts ranges.
+        local raw = dialog:getInputText():match("^%s*(.-)%s*$")
+        raw = raw:gsub("–", "-"):gsub("−", "-")
+        local first, last = raw:match("^(%d+)%s*%-%s*(%d+)$")
+        first, last = tonumber(first), tonumber(last)
+        if raw:match("^%d+$") then
+            first, last = math.max(1, total_available - tonumber(raw) + 1), total_available
         end
-
-        if from_ch > to_ch then
+        if not first or first < 1 or first > last or last > total_available then
             UIManager:show(InfoMessage:new{
-                text    = _("Invalid range."),
+                text = T(_("Enter a range from 1 to %1 or a positive number of recent chapters."), total_available),
                 timeout = 3,
             })
             return
         end
-
-        doDownload(from_ch, to_ch)
+        close()
+        doDownload(first, last)
     end
-
-    local function buildAndShow(cover_bb)
-        local desc_text = T(
-        _("%1\nBy: %2\n%3 chapters available\n\nLeave as-is to download all.\nEnter a range like 1-%3 to download specific chapters.\nEnter a single number like 50 to download the last 50 chapters."),
-        story_title, author or _("Unknown"), total_available)
-
-    local face = Font:getFace("cfont", 18)
-
-    local info_row
-    if cover_bb then
-        local cover_w = cover_bb:getWidth()
-        local text_w  = dialog_w - pad * 2 - cover_w - pad
-        info_row = HorizontalGroup:new{
-            align = "top",
-            ImageWidget:new{
-                image  = cover_bb,
-                width  = cover_w,
-                height = cover_bb:getHeight(),
-            },
-            HorizontalSpan:new{ width = pad },
-            TextBoxWidget:new{
-                text  = desc_text,
-                face  = face,
-                width = text_w,
-            },
-        }
-    else
-        info_row = TextBoxWidget:new{
-            text  = desc_text,
-            face  = face,
-            width = dialog_w - pad * 2,
-        }
-    end
-
-    input_text = InputText:new{
-        text           = "1-" .. tostring(total_available),
-        face           = Font:getFace("cfont", 20),
-        width          = dialog_w - pad * 2,
-        focused        = true,
-        scroll         = false,
-        input_type     = "string",
-        enter_callback = onDownload,
+    dialog = InputDialog:new{
+        title = T(_("Select chapters · %1 available"), total_available),
+        description = _("1-20 selects a range. 20 selects the last 20."),
+        input = "1-" .. total_available,
+        input_type = "number",
+        condensed = true,
+        enter_callback = function() dialog:onCloseKeyboard() end,
+        buttons = {{
+            { id = "close", text = _("Cancel"), callback = close },
+            { text = _("Keyboard"), callback = function()
+                if dialog:isKeyboardVisible() then dialog:onCloseKeyboard()
+                else dialog:onShowKeyboard() end
+            end },
+            { text = _("Download"), callback = download },
+        }},
     }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
 
-    local btn_table = ButtonTable:new{
-        width    = dialog_w - pad * 2,
-        buttons  = {
-            {
-                { text = _("Cancel"),   callback = closeDialog },
-                { text = _("Download"), is_enter_default = true, callback = onDownload },
-            },
-        },
-        zero_sep = true,
-    }
-
-    local title_bar = TitleBar:new{
-        width            = dialog_w,
-        title            = _("Select chapters to download"),
-        with_bottom_line = true,
-        close_callback   = closeDialog,
-    }
-
-    range_dialog = CenterContainer:new{
-        dimen = Device.screen:getSize(),
-        FrameContainer:new{
-            padding    = 0,
-            bordersize = Size.border.window,
-            background = Blitbuffer.COLOR_WHITE,
-            VerticalGroup:new{
-                title_bar,
-                FrameContainer:new{
-                    padding    = pad,
-                    bordersize = 0,
-                    background = Blitbuffer.COLOR_WHITE,
-                    VerticalGroup:new{
-                        align = "left",
-                        info_row,
-                        VerticalSpan:new{ width = pad },
-                        input_text,
-                        VerticalSpan:new{ width = Size.padding.small },
-                        btn_table,
-                    },
-                },
-            },
-        },
-    }
-    input_text.parent = range_dialog
-
-    UIManager:show(range_dialog)
-    UIManager:setDirty(nil, "full")
-    end
-
-    if cover_image and cover_image.data then
-        UIManager:scheduleIn(0, function()
-            buildAndShow(RenderImage:renderImageData(
-                cover_image.data, #cover_image.data, false, 80, 120))
-        end)
-    else
-        buildAndShow(nil)
+-- Persist work independently of the library. Completed chapters are appended
+-- separately so a long serial never needs to be rewritten for each request.
+local function writeSnapshot(path,data)
+    local f=assert(io.open(path..".tmp","wb"))
+    local ok=f:write(data)
+    assert(f:close() and ok)
+    assert(os.rename(path..".tmp",path))
+end
+local function readFile(path)
+    local f=io.open(path,"rb")
+    if not f then return end
+    local data=f:read("*a")
+    f:close()
+    return data
+end
+local function jobPath(self,job)
+    local id=tostring(job.fiction_id)
+    assert(id:match("^%d+$"))
+    return self._queuePath.."."..id
+end
+-- Read saved cover bytes only for a visible queue row or a resumed job.
+function M:queueCover(job)
+    if job.cover_image and job.cover_image.data then return job.cover_image.data end
+    if self._queuePath and tostring(job.fiction_id):match("^%d+$") then
+        return readFile(jobPath(self,job)..".cover")
     end
 end
 
-function M:queueDownload(fiction_id, story_title, author, chapter_urls, cover_image, cover_url, partial_of)
-    if not self._download_queue then self._download_queue = {} end
+function M:_loadQueue()
+    if self._queueLoaded then return end
+    self._queueLoaded=true
+    self._download_queue=self._download_queue or {}
+    if not self.settings and not self._queuePath then return end
+    self._queuePath=self._queuePath or require("datastorage"):getSettingsDir().."/royalroad-queue.json"
+    local data=readFile(self._queuePath)
+    if not data then return end
+    local ok,entries=pcall(function() return require("json").decode(data) end)
+    if not ok or type(entries)~="table" then
+        os.rename(self._queuePath,self._queuePath..".unreadable")
+        UIManager:show(InfoMessage:new{text="Saved queue unreadable. A backup was kept."})
+        return
+    end
+    for _,job in ipairs(entries) do
+        if type(job)=="table" and tostring(job.fiction_id):match("^%d+$")
+           and type(job.chapter_urls)=="table" and type(job.story_title)=="string" then
+            job.paused=true
+            if job.update then job.update={} end
+            table.insert(self._download_queue,job)
+        end
+    end
+end
+function M:_storeQueue()
+    if not self._queuePath then return true end
+    local entries={}
+    local function record(job)
+        if not job then return end
+        entries[#entries+1]={fiction_id=job.fiction_id,story_title=job.story_title,author=job.author,
+            chapter_urls=job.chapter_urls,cover_url=job.cover_url,partial_of=job.partial_of,
+            update=job.update and true or false,progress=job.progress}
+    end
+    record(self._runningJob)
+    for _,job in ipairs(self._download_queue or {}) do record(job) end
+    local ok=pcall(function() writeSnapshot(self._queuePath,require("json").encode(entries)) end)
+    if not ok and not self._queueWarning then
+        self._queueWarning=true
+        UIManager:show(InfoMessage:new{text="Queue could not be saved. Check free space."})
+    end
+    return ok
+end
+function M:_discardCheckpoint(job)
+    if not self._queuePath or not job then return end
+    local path=jobPath(self,job)
+    os.remove(path..".chapters")
+    os.remove(path..".cover")
+end
+function M:_checkpoint(state,url)
+    local job=self._runningJob
+    if not job then return end
+    job.progress=#state.chapters_data
+    if not self._queuePath then return end
+    local ok=pcall(function()
+        local data=require("json").encode({url=url,chapter=state.chapters_data[job.progress]})
+        local f=assert(io.open(jobPath(self,job)..".chapters","ab"))
+        local written=f:write(data,"\n")
+        assert(f:close() and written)
+    end)
+    if not ok then
+        state.pause_requested=true
+        UIManager:show(InfoMessage:new{text="Download paused. Check free space before resuming."})
+    end
+end
+function M:_restoreChapters(state,urls)
+    if not self._queuePath or not self._runningJob then return 1 end
+    local path=jobPath(self,self._runningJob)..".chapters"
+    local f=io.open(path,"rb")
+    if not f then return 1 end
+    local json=require("json")
+    local valid={}
+    local broken=false
+    for line in f:lines() do
+        local ok,v=pcall(function() return json.decode(line) end)
+        if not ok or type(v)~="table" or v.url~=urls[#valid+1] or type(v.chapter)~="table"
+            or type(v.chapter.content)~="string" or type(v.chapter.title)~="string" then
+            broken=true; break
+        end
+        valid[#valid+1]=line
+        table.insert(state.chapters_data,v.chapter)
+    end
+    f:close()
+    if broken then
+        local ok=pcall(writeSnapshot,path,#valid>0 and table.concat(valid,"\n").."\n" or "")
+        if not ok then state.pause_requested=true end
+    end
+    return #valid+1
+end
+function M:_pauseAtBoundary(state)
+    if state.cancelled or not state.pause_requested or self._active_story~=state then return false end
+    local job=self._runningJob
+    job.paused=true
+    job.progress=#state.chapters_data
+    table.insert(self._download_queue,1,job)
+    self._runningJob=nil
+    self._active_story=nil
+    self._download_active=false
+    self:allowScreenSleep()
+    self:_storeQueue()
+    self:_processDownloadQueue()
+    return true
+end
+function M:_startWaiting()
+    if self._download_active then return end
+    local function start()
+        if not self._download_active then self:_processDownloadQueue() end
+    end
+    NetworkMgr:runWhenOnline(start)
+end
+
+function M:queueDownload(fiction_id, story_title, author, chapter_urls, cover_image, cover_url, partial_of, update)
+    self:_loadQueue()
+    local function duplicate(item)
+        if item and tostring(item.fiction_id) == tostring(fiction_id) then
+            UIManager:show(InfoMessage:new{text="Already downloading or queued", timeout=2})
+            return true
+        end
+    end
+    if duplicate(self._active_story) then return end
+    for _, item in ipairs(self._download_queue) do if duplicate(item) then return end end
     table.insert(self._download_queue, {
+        update        = update,
         fiction_id    = fiction_id,
         story_title   = story_title,
         author        = author,
@@ -445,6 +470,12 @@ function M:queueDownload(fiction_id, story_title, author, chapter_urls, cover_im
         cover_url     = cover_url,
         partial_of    = partial_of,
     })
+    local added=self._download_queue[#self._download_queue]
+    self:_discardCheckpoint(added)
+    if self._queuePath and cover_image and cover_image.data then
+        pcall(writeSnapshot,jobPath(self,added)..".cover",cover_image.data)
+    end
+    self:_storeQueue()
     if not self._download_active then
         self:_processDownloadQueue()
     else
@@ -460,14 +491,33 @@ function M:_processDownloadQueue()
         self._download_active = false
         return
     end
+    if self._active_story then return end
+    local index
+    for i,job in ipairs(self._download_queue) do if not job.paused then index=i; break end end
+    if not index then self._download_active=false; return end
     self._download_active = true
-    local item = table.remove(self._download_queue, 1)
+    local item = table.remove(self._download_queue, index)
+    self._runningJob=item
+    if self._queuePath and not item.cover_image then
+        local data=self:queueCover(item)
+        if data then item.cover_image={data=data} end
+    end
+    self:_storeQueue()
+    if item.update then return self:_runQueuedUpdate(item) end
     self:downloadChapters(item.fiction_id, item.story_title, item.author,
         item.chapter_urls, item.cover_image, item.cover_url, item.partial_of)
 end
 
 function M:_onDownloadComplete()
-    self._download_active = false
+    local state = self._active_story
+    self._last_result = (state.cancelled and "Cancelled: " or "Finished: ") .. state.story_title
+        .. "\nFailed chapters: " .. state.failed_chapters
+    if state.outcome then self._last_result = state.outcome .. state.story_title end
+    local finished=self._runningJob
+    self._runningJob=nil
+    if self:_storeQueue() then self:_discardCheckpoint(finished) end
+    self._active_story = nil
+    self._download_active = self._download_queue and #self._download_queue > 0 or false
     if self._page_cache then
         -- Evict entries cached before this download started so stale
         -- story pages get re-fetched on next update check.
@@ -551,6 +601,138 @@ function M:_invalidateCoverCache(fiction_id)
     end
 end
 
+-- Use an anonymous temporary file so large responses cannot fill a pipe.
+-- Only the parent updates the UI, queue, and EPUB.
+local process = require("ffi/util")
+function M:fetchChapterAsync(url, finish)
+    local result = io.tmpfile()
+    local function fallback()
+        local ok, html = pcall(self.fetchPage, self, url)
+        finish(ok and html or nil)
+    end
+    if not result then return fallback() end
+    local pid = process.runInSubProcess(function()
+        -- Never open network dialogs or handle site challenges in a worker.
+        local client = setmetatable({
+            _clearAnubis = function() return false end,
+            _notifyBlocked = function() end,
+        }, {__index=self})
+        local html = client:fetchPage(url)
+        if html and result:write(html) then result:flush() end
+    end)
+    if not pid then result:close(); return fallback() end
+    local function poll()
+        if not process.isSubProcessDone(pid) then
+            UIManager:scheduleIn(0.25, poll)
+            return
+        end
+        result:seek("set", 0)
+        local html = result:read("*a")
+        result:close()
+        finish(html ~= "" and html or nil)
+    end
+    UIManager:scheduleIn(0.25, poll)
+end
+
+function M:showDownloadStatus()
+    self:_loadQueue()
+    local state = self._active_story
+    local queue = self._download_queue or {}
+    local paused=0
+    for _,job in ipairs(queue) do if job.paused then paused=paused+1 end end
+    local lines = {"Download queue   ·   " .. #queue .. " waiting"}
+    if state then
+        lines[#lines+1] = (state.update_label or "Downloading") .. "   ·   " .. state.story_title
+        lines[#lines+1] = #state.chapters_data .. " / " .. state.total_chapters .. " chapters processed"
+        if state.failed_chapters > 0 then lines[#lines+1] = state.failed_chapters .. " failed" end
+        if state.cancelled then lines[#lines+1] = "Stopping after current request" end
+    elseif paused>0 and paused==#queue then
+        lines[#lines+1]="Paused · tap a book to resume"
+    elseif #queue>0 then
+        lines[#lines+1] = "Starting next download…"
+    else
+        lines[#lines+1] = self._last_result or "No downloads in progress"
+    end
+    local status
+    local function close() UIManager:close(status) end
+    local function refresh() close(); self:showDownloadStatus() end
+    local rows = {
+        {{text="Continue browsing", callback=close}},
+        {{text="Refresh queue", callback=refresh}},
+    }
+    if state and not state.cancelled then
+        rows[#rows+1]={{text="Cancel current download", callback=function()
+            if self._active_story == state then state.cancelled = true end
+            close()
+        end}}
+    end
+    if state and not state.cancelled then
+        rows[#rows+1]={{text=state.pause_requested and "Pausing…" or "Pause current book",callback=function()
+            if state==self._active_story then state.pause_requested=true end
+            close()
+        end}}
+    end
+    if state and #queue>paused and not state.cancelled then
+        rows[#rows+1]={{text="Pause all",callback=function()
+            if state==self._active_story then
+                for _,job in ipairs(self._download_queue) do job.paused=true end
+                state.pause_requested=true
+                self:_storeQueue()
+            end
+            close()
+        end}}
+    end
+    if paused>0 then
+        rows[#rows+1]={{text="Resume all",callback=function()
+            for _,job in ipairs(self._download_queue) do job.paused=false end
+            close()
+            self:_startWaiting()
+        end}}
+    end
+    local function options(job)
+        local dialog
+        local function change(move)
+            UIManager:close(dialog)
+            -- Resolve by object identity at tap time, never by a stale row number.
+            for i,current in ipairs(self._download_queue or {}) do
+                if current == job then
+                    table.remove(self._download_queue,i)
+                    if move then
+                        job.paused=false
+                        table.insert(self._download_queue,1,job)
+                    end
+                    if self:_storeQueue() and not move then self:_discardCheckpoint(job) end
+                    if move and not self._download_active then close(); self:_startWaiting(); return end
+                    break
+                end
+            end
+            refresh()
+        end
+        dialog=ButtonDialog:new{
+            title=job.story_title .. "\n" .. (job.update and "Resume or update" or (#job.chapter_urls .. " chapters")),
+            buttons={
+                {{text=job.paused and "Resume" or "Download next",callback=function() change(true) end}},
+                {{text="Remove from queue",callback=function() change(false) end}},
+                {{text="Back",callback=function() UIManager:close(dialog); refresh() end}},
+                not job.paused and {{text="Pause waiting book",callback=function()
+                    job.paused=true
+                    self:_storeQueue()
+                    UIManager:close(dialog)
+                    refresh()
+                end}} or nil,
+            },
+        }
+        UIManager:show(dialog)
+    end
+    for i,entry in ipairs(queue) do
+        local job=entry
+        rows[#rows+1]={{text=i .. ".   " .. (job.paused and "Paused · " or "") .. job.story_title .. (job.update and "   ·   Update" or ""),
+            align="left",callback=function() options(job) end}}
+    end
+    status=ButtonDialog:new{title=table.concat(lines,"\n"),buttons=rows}
+    UIManager:show(status)
+end
+
 function M:downloadChapters(fiction_id, story_title, author, chapter_urls, cover_image, cover_url, partial_of)
     local total_chapters = #chapter_urls
     local chapters_data = {}
@@ -561,45 +743,6 @@ function M:downloadChapters(fiction_id, story_title, author, chapter_urls, cover
     self._download_start_time = os.time()
 
     self:keepScreenAwake()
-
-    local padding     = Size.padding.large
-    local text_width  = math.floor(Device.screen:getWidth() * 0.8) - padding * 2
-    local title_face  = Font:getFace("smalltfont")
-    local body_face   = Font:getFace("smallffont")
-
-    local queue_size = self._download_queue and #self._download_queue or 0
-    local title_text = queue_size > 0
-        and T(_("Downloading... (%1 more queued)"), queue_size)
-        or _("Downloading...")
-    local title_widget = TextWidget:new{
-        text = title_text,
-        face = title_face,
-        bold = true,
-        max_width = text_width,
-    }
-
-    local progress_text = TextWidget:new{
-        text  = T(_("Chapter 0/%1"), total_chapters),
-        face  = body_face,
-        width = text_width,
-    }
-
-    local eta_text = TextWidget:new{
-        text  = _("Calculating ETA..."),
-        face  = body_face,
-        width = text_width,
-    }
-
-    local progress_bar = ProgressWidget:new{
-        width = text_width,
-        height = Size.item.height_default / 3,
-        percentage = 0,
-        margin_h = 0,
-        margin_v = Size.padding.small,
-        radius = Size.radius.default,
-        bgcolor = Blitbuffer.COLOR_LIGHT_GRAY,
-        fillcolor = Blitbuffer.COLOR_DARK_GRAY,
-    }
 
     local state = {
         fiction_id     = fiction_id,
@@ -618,52 +761,13 @@ function M:downloadChapters(fiction_id, story_title, author, chapter_urls, cover
         partial_of     = partial_of,
     }
 
-    local cancel_button = Button:new{
-        text = _("Cancel"),
-        callback = function()
-            state.cancelled = true
-        end,
-    }
-    local cancel_centered = CenterContainer:new{
-        dimen = Geom:new{ w = text_width, h = cancel_button:getSize().h },
-        cancel_button,
-    }
-
-    local progress_group = VerticalGroup:new{
-        align = "left",
-        title_widget,
-        progress_text,
-        progress_bar,
-        eta_text,
-        cancel_centered,
-    }
-
-    local progress_frame = FrameContainer:new{
-        padding = Size.padding.large,
-        margin = Size.margin.default,
-        background = Blitbuffer.COLOR_WHITE,
-        bordersize = Size.border.window,
-        progress_group,
-    }
-
-    local progress_dialog = CenterContainer:new{
-        dimen = Device.screen:getSize(),
-        progress_frame,
-    }
-
-    UIManager:show(progress_dialog)
-
-    state.progress_dialog = progress_dialog
-    state.progress_text = progress_text
-    state.eta_text = eta_text
-    state.progress_bar = progress_bar
-
-    self:downloadNextChapter(state, 1)
+    self._active_story = state
+    self:downloadNextChapter(state, self:_restoreChapters(state,chapter_urls))
 end
 
 function M:downloadNextChapter(state, i)
+    if self:_pauseAtBoundary(state) then return end
     if state.cancelled then
-        UIManager:close(state.progress_dialog)
         self:allowScreenSleep()
         if #state.chapters_data > 0 then
             local fetched_urls = {}
@@ -698,11 +802,10 @@ function M:downloadNextChapter(state, i)
     end
 
     if i > state.total_chapters then
-        UIManager:close(state.progress_dialog)
 
         if #state.chapters_data > 0 then
             if self.use_epub then
-                self:saveAsEPUB(state.fiction_id, state.story_title, state.author, state.chapters_data, state.cover_image, state.chapter_urls, state.cover_url)
+                self:saveAsEPUB(state.fiction_id, state.story_title, state.author, state.chapters_data, state.cover_image, state.chapter_urls, state.cover_url, nil, true)
             else
                 self:saveAsHTML(state.fiction_id, state.story_title, state.author, state.chapters_data)
             end
@@ -759,54 +862,27 @@ function M:downloadNextChapter(state, i)
         return
     end
 
-    state.progress_text:setText(T(_("Chapter %1/%2"), i, state.total_chapters))
-    state.progress_bar:setPercentage(i / state.total_chapters)
-    if i > 1 then
-        local elapsed = socket.gettime() - state.start_time
-        local avg_time = elapsed / (i - 1)
-        local eta_seconds = avg_time * (state.total_chapters - i + 1)
-        local eta_min = math.floor(eta_seconds / 60)
-        local eta_sec = math.floor(eta_seconds % 60)
-        state.eta_text:setText(T(_("ETA: %1m %2s"), eta_min, eta_sec))
-    end
-    UIManager:setDirty(state.progress_dialog, "ui")
-
     UIManager:scheduleIn(YIELD_DELAY, function()
+        if self:_pauseAtBoundary(state) then return end
         local chapter_url = state.chapter_urls[i]
-        local chapter_html = self:fetchPage(chapter_url)
+        if state.cancelled then return self:downloadNextChapter(state, i) end
+        self:fetchChapterAsync(chapter_url, function(chapter_html)
+        if state.cancelled then return self:downloadNextChapter(state, i) end
 
-        if chapter_html then
-            local chapter_title = self:extractChapterTitle(chapter_html)
-            local chapter_content = self:extractChapterContent(chapter_html)
-
-            if chapter_title and chapter_content then
-                table.insert(state.chapters_data, {
-                    title = chapter_title,
-                    content = chapter_content,
-                })
-            else
-                logger.warn("Royal Road: Failed to extract chapter", i, "from", chapter_url)
-                state.failed_chapters = state.failed_chapters + 1
-                table.insert(state.failed_indices, i)
-                table.insert(state.failed_urls, chapter_url)
-                table.insert(state.chapters_data, {
-                    title = "Chapter " .. i,
-                    content = "<p>[Chapter content could not be extracted.]</p>",
-                })
-            end
-        else
-            logger.warn("Royal Road: Failed to fetch chapter", i, "from", chapter_url)
-            state.failed_chapters = state.failed_chapters + 1
-            table.insert(state.failed_indices, i)
-            table.insert(state.failed_urls, chapter_url)
-            table.insert(state.chapters_data, {
-                title = "Chapter " .. i,
-                content = "<p>[Chapter failed to download.]</p>",
-            })
+        local title=chapter_html and self:extractChapterTitle(chapter_html)
+        local content=chapter_html and self:extractChapterContent(chapter_html)
+        if not (title and content) then
+            state.pause_requested=true
+            self:_pauseAtBoundary(state)
+            UIManager:show(InfoMessage:new{text="Paused at chapter "..i..". Resume to retry.",timeout=4})
+            return
         end
-
+        table.insert(state.chapters_data,{title=title,content=content})
+        self:_checkpoint(state,chapter_url)
+        if self:_pauseAtBoundary(state) then return end
         UIManager:scheduleIn(self.rate_limit_delay, function()
             self:downloadNextChapter(state, i + 1)
+        end)
         end)
     end)
 end

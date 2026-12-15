@@ -103,13 +103,14 @@ function M:_loadMoreResults(query, current_results, page, results_menu, sort_mod
             for _, r in ipairs(new_results) do
                 table.insert(current_results, r)
             end
+            local previous=results_menu.page
             UIManager:close(results_menu)
-            self:showSearchResults(query, current_results, page, sort_mode)
+            self:showSearchResults(query, current_results, page, sort_mode, previous)
         end)
     end)
 end
 
-function M:showSearchResults(query, results, page, sort_mode)
+function M:showSearchResults(query, results, page, sort_mode, previous)
     sort_mode = sort_mode or "default"
     local downloader = self
     local sorted = sortResults(results, sort_mode)
@@ -128,6 +129,7 @@ function M:showSearchResults(query, results, page, sort_mode)
         table.insert(item_table, {
             text       = r.title .. "\n" .. table.concat(sub, " · "),
             mandatory  = (r.chapters or "?") .. " ch",
+            story = r,
             fiction_id = r.fiction_id,
             title      = r.title,
             author     = r.author,
@@ -176,6 +178,10 @@ function M:showSearchResults(query, results, page, sort_mode)
                 self:_loadMoreResults(query, results, page + 1, results_menu, sort_mode)
                 return
             end
+            if downloader.openShelfStory then
+                downloader:openShelfStory(item.story,results_menu)
+                return
+            end
             UIManager:close(results_menu)
             if downloader.downloaded_stories[item.fiction_id] then
                 UIManager:show(InfoMessage:new{
@@ -208,6 +214,7 @@ function M:showSearchResults(query, results, page, sort_mode)
         end,
     }
     UIManager:show(results_menu)
+    if previous and previous>1 then results_menu:onGotoPage(math.min(previous,results_menu.page_num)) end
 end
 
 return M

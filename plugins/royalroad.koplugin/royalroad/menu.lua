@@ -52,9 +52,9 @@ function M:addToMainMenu(menu_items)
                 text_func = function()
                     local count = self:countDownloadedStories()
                     if count > 0 then
-                        return T(_("Manage downloads (%1 stories)"), count)
+                        return T(_("Library (%1 stories)"), count)
                     else
-                        return _("Manage downloads")
+                        return _("Library")
                     end
                 end,
                 keep_menu_open = true,
@@ -88,6 +88,10 @@ function M:addToMainMenu(menu_items)
                 callback = function() self:showSettings() end,
             },
         }
+    menu_items.royalroad_status = {
+        text = _("Royal Road download queue"),
+        callback = function() self:showDownloadStatus() end,
+    }
     menu_items.royalroad = {
         text = _("Royal Road Downloader"),
         keep_menu_open = true,
@@ -135,6 +139,7 @@ function M:showSettings()
             callback = function() self:chooseDownloadFolder() end,
         },
         {
+            legacy_view = true,
             text_func = function()
                 return T(_("Download format: %1"), self.use_epub and _("EPUB") or _("HTML"))
             end,
@@ -152,6 +157,7 @@ function M:showSettings()
             callback = function() self:setRateLimit() end,
         },
         {
+            legacy_view = true,
             text_func = function()
                 local label = self.manage_view_mode == "mosaic" and _("Cover mosaic") or _("List")
                 return T(_("Manage view: %1"), label)
@@ -165,6 +171,7 @@ function M:showSettings()
             end,
         },
         {
+            legacy_view = true,
             text_func = function()
                 return T(_("Mosaic titles: %1"), self.mosaic_hide_title and _("hidden") or _("shown"))
             end,
@@ -177,6 +184,7 @@ function M:showSettings()
             end,
         },
         {
+            legacy_view = true,
             text_func = function()
                 local labels = { title = _("Title"), date = _("Date"), chapters = _("Chapters"), lastread = _("Last read"), updated = _("Last updated") }
                 return T(_("Sort by: %1"), labels[self.manage_sort_mode] or _("Title"))
@@ -227,6 +235,11 @@ function M:showSettings()
             callback = function() self:setCollectionName() end,
         },
     }
+    if self.openShelfDiscover then
+        for i=#self._settings_items,1,-1 do
+            if self._settings_items[i].legacy_view then table.remove(self._settings_items,i) end
+        end
+    end
     settings_menu = Menu:new{
         title             = _("Settings"),
         item_table        = self._settings_items,

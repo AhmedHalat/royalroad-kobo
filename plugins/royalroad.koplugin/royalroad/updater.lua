@@ -516,6 +516,7 @@ function M:showUpdatePicker(stories_with_updates)
 end
 
 function M:updateAllStories(stories_with_updates)
+    if self._download_active then return self:showDownloadStatus() end
     local total = #stories_with_updates
     local cancelled = false
 
@@ -612,7 +613,65 @@ function M:updateAllStories(stories_with_updates)
     updateNext(1)
 end
 
-function M:updateStory(fiction_id, current_urls, on_complete, batch)
+-- Individual updates and resumes share the chapter queue with fresh downloads.
+function M:updateStory(id, urls_to_check, done, batch)
+    if batch then return self:_startUpdate(id, urls_to_check, done, batch) end
+    local story = self.downloaded_stories[id]
+    if not story then return end
+    self:queueDownload(id, story.title, story.author, urls_to_check, nil, nil, nil,
+        { done = done })
+end
+
+function M:_runQueuedUpdate(job)
+    local state = {
+        fiction_id=job.fiction_id, story_title=job.story_title,
+        total_chapters=0, chapters_data={}, failed_chapters=0,
+    }
+    self._active_story = state
+    self._download_start_time = os.time()
+    local function finish()
+        if state.finished then return end
+        state.finished = true
+        if state.awake then self:allowScreenSleep() end
+        self:_onDownloadComplete()
+        if job.update.done then job.update.done() end
+    end
+    self:_startUpdate(job.fiction_id, job.chapter_urls, finish)
+end
+
+function M:_resumeStep(state, i)
+    if self:_pauseAtBoundary(state) then return end
+    if state.cancelled then return state.on_complete() end
+    if i > state.total_new then
+        if self.downloaded_stories[state.fiction_id] ~= state.story then
+            state.cancelled = true
+            return state.on_complete()
+        end
+        self:rebuildEPUBWithNewChapters(state)
+        return
+    end
+    self:fetchChapterAsync(state.new_urls[i], function(html)
+        if state.cancelled then return state.on_complete() end
+        local title = html and self:extractChapterTitle(html)
+        local content = html and self:extractChapterContent(html)
+        if not (title and content) then
+            state.failed_chapters = 1
+            state.stopped_early = true
+            if i == 1 then
+                UIManager:show(InfoMessage:new{text="Update failed. Original book unchanged.",timeout=3})
+                return state.on_complete()
+            end
+            for j = #state.new_urls, i, -1 do state.new_urls[j] = nil end
+            return self:_resumeStep(state, state.total_new + 1)
+        end
+        table.insert(state.new_chapters, {title=title, content=content})
+        self:_checkpoint(state,state.new_urls[i])
+        if self:_pauseAtBoundary(state) then return end
+        UIManager:scheduleIn(self.rate_limit_delay, function() self:_resumeStep(state, i+1) end)
+    end)
+end
+
+function M:_startUpdate(fiction_id, current_urls, on_complete, batch)
     local story = self.downloaded_stories[fiction_id]
     if not story then
         logger.warn("Royal Road: Story not found in downloaded list:", fiction_id)
@@ -698,57 +757,6 @@ function M:downloadNewChapters(fiction_id, story, existing_chapters, new_urls, a
         progress_text    = batch.chapter_text
         progress_bar     = batch.progress_bar
         progress_dialog  = batch.progress_dialog
-    elseif total_new > 0 then
-        local padding    = Device.screen:scaleBySize(10)
-        local text_width = math.floor(Device.screen:getWidth() * 0.8) - padding * 2
-        local face       = Font:getFace("smallinfofont")
-        local prefix     = T(_("Updating: "))
-
-        progress_text = TextWidget:new{
-            text  = T(_("Downloading new chapter 1/%1"), total_new),
-            face  = face,
-            width = text_width,
-            max_width = text_width,
-        }
-        progress_bar = ProgressWidget:new{
-            width      = text_width,
-            height     = Device.screen:scaleBySize(10),
-            percentage = 0,
-        }
-
-        local cancel_button = Button:new{
-            text     = _("Cancel"),
-            callback = function() state.cancelled = true end,
-        }
-        local cancel_centered = CenterContainer:new{
-            dimen = Geom:new{ w = text_width, h = cancel_button:getSize().h },
-            cancel_button,
-        }
-
-        local progress_frame = FrameContainer:new{
-            padding    = padding,
-            background = Blitbuffer.COLOR_WHITE,
-            VerticalGroup:new{
-                align = "left",
-                TextWidget:new{
-                    text  = prefix .. story.title,
-                    face  = face,
-                    width = text_width,
-                    max_width = text_width,
-                },
-                progress_text,
-                progress_bar,
-                cancel_centered,
-            },
-        }
-
-        progress_dialog = CenterContainer:new{
-            dimen = Device.screen:getSize(),
-            progress_frame,
-        }
-
-        UIManager:show(progress_dialog)
-        self:keepScreenAwake()
     end
 
     state = {
@@ -769,6 +777,17 @@ function M:downloadNewChapters(fiction_id, story, existing_chapters, new_urls, a
         progress_dialog   = progress_dialog,
     }
 
+    if not batch then
+        local active = self._active_story
+        for key, value in pairs(state) do active[key] = value end
+        active.story_title = story.title
+        active.total_chapters = total_new
+        active.chapters_data = new_chapters
+        active.awake = true
+        self:keepScreenAwake()
+        UIManager:scheduleIn(SCHEDULE_DELAY, function() self:_resumeStep(active, self:_restoreChapters(active,active.new_urls)) end)
+        return
+    end
     self:downloadNextNewChapter(state, 1)
 end
 
@@ -906,6 +925,7 @@ function M:rebuildEPUBWithNewChapters(state)
         state.on_complete ~= nil
     )
     if not saved then
+        state.outcome = "Unable to save: "
         -- The old EPUB is untouched and the stored URLs still match it, so the
         -- same chapters show up as new on the next check.
         if state.on_complete then state.on_complete() end
@@ -918,11 +938,16 @@ function M:rebuildEPUBWithNewChapters(state)
     if entry then
         entry.partial_of          = nil
         entry.queued_chapter_urls = nil
+        if state.stopped_early and not state.batch then
+            entry.queued_chapter_urls = state.all_urls
+            entry.partial_of = #state.all_urls
+            state.outcome = "Partially updated. Resume to retry: "
+        end
         entry.unread_new_count = (entry.unread_new_count or 0) + #state.new_chapters
         self:saveSettingsDebounced()
         -- Rebuild the story list so the new-chapters ribbon appears
         -- immediately without requiring a plugin restart.
-        self:refreshManageMenu()
+        if self.manage_menu then self:refreshManageMenu() end
     end
 
     self:_invalidateCoverCache(state.fiction_id)

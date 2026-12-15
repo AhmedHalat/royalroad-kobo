@@ -154,14 +154,14 @@ function M:_extractCoverFromEPUB(epub_path)
     for entry in arc:iterate() do
         if entry.mode == "file" then
             local basename = (entry.path:match("([^/]+)$")) or entry.path
-            local ext = basename:match("^cover%.([a-zA-Z0-9]+)$")
-            if ext then
+            -- cover.xhtml is the cover page, never the image itself.
+            local ext = basename:lower():match("^cover%.([a-z0-9]+)$")
+            if mime_types[ext] then
                 local data = arc:extractToMemory(entry.path)
                 if data and #data > 0 then
-                    ext = ext:lower()
                     cover = {
                         data      = data,
-                        mime_type = mime_types[ext] or "image/jpeg",
+                        mime_type = mime_types[ext],
                         extension = ext,
                     }
                     break

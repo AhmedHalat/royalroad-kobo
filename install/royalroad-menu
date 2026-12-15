@@ -1,0 +1,2 @@
+menu_item:main:Royal Road:cmd_spawn:quiet:exec env RR_KOBO_SHELF=1 /mnt/onboard/.adds/koreader/koreader.sh /mnt/onboard/RoyalRoad
+menu_item:main:Import books:nickel_misc:rescan_books
