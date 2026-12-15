@@ -2,10 +2,38 @@
 
 Browse Royal Road in KOReader, queue EPUB downloads, then read in Kobo’s native My Books interface.
 
-- Discover, Search, Saved, Library and Downloads share a tab bar.
-- Open a story for its cover, synopsis, chapters and download options.
-- Pause, reorder and resume downloads. Check for new chapters from Library.
-- Cover thumbnails default to a 50 MB limit with automatic cleanup.
+| Discover | Story details |
+| :---: | :---: |
+| [![Rising Stars with filters and three story cards](docs/discover.png)](docs/discover.png) | [![A story with synopsis, chapter list and download controls](docs/details.png)](docs/details.png) |
+
+*Illustrative previews with fictional books. These are mockups, and spacing and fonts may differ on the device. Select either image to enlarge it.*
+
+## From discovery to reading
+
+1. Open **NickelMenu → Royal Road**. Choose **Rising Stars** or open **All lists** for Best Rated, Popular This Week, Latest Updates and Completed Stories.
+2. Use **Filters** to include or exclude tags, set minimum ratings or chapter counts, and hide books you already have. **Load more** adds results while keeping your page.
+3. Tap a book to see the synopsis and tags. **Chapters** opens the chapter list. Tap a chapter for an online preview, or choose **Save for later** to bookmark the story locally.
+4. Tap **Download**. The prefilled range selects every chapter. For a book with 120 chapters, `1-20` selects the first 20 and `20` selects chapters 101–120. **Keyboard** shows or hides the keys. Enter hides them. Only **Download** submits the selection.
+5. Keep browsing while the queue runs. Once downloads finish, use **Return to Kobo**, then **NickelMenu → Import books**. Open **My Books** to read with Kobo’s font, margin and brightness controls.
+
+## Where to find things
+
+| Tab | What you can do |
+| --- | --- |
+| Discover | Switch feeds, filter stories and browse covers. |
+| Search | Find a title and sort by rating, title, word count or chapter count. |
+| Saved | Return to your local reading list without signing into Royal Road. |
+| Library | Find downloaded books by title or author, check for updates and resume incomplete books. |
+| Downloads | Watch chapter progress, pause, resume, reorder or cancel queued work. |
+
+**Library → Book actions** includes separate choices for removing a story from tracking and deleting its book file. Choose **Remove from tracking** to keep the file in My Books. To skip automatic checks for just one story, use **Exclude from updates**.
+
+## Storage and connectivity
+
+- Discovery, online chapter previews and new downloads use Wi-Fi. Downloaded books can be read offline in My Books.
+- **Book format** selects EPUB or experimental KEPUB for new downloads. Switching formats leaves existing books alone.
+- **Cover cache** defaults to 50 MB. Choose Off, 10, 25, 50 or 100 MB. The cache holds at most 500 thumbnails and expires covers unused for 30 days. It stops adding thumbnails when free space approaches 500 MB.
+- **Clear cache** removes thumbnails only. Library can read covers from existing EPUBs, and Downloads can use the image saved with a queued job.
 
 ## Install on an existing Kobo setup
 
@@ -17,6 +45,15 @@ The macOS installer targets the Kobo Libra Colour (N428). It expects working KOR
 4. After downloading, return to Kobo and use **NickelMenu → Import books** to refresh My Books.
 
 The installer checks existing files against known SHA-256 hashes before updating them. It saves settings and changed plugin files under the ignored local `backups/` directory. It copies legacy EPUBs to `/mnt/onboard/RoyalRoad` and updates the corresponding settings. Keep backups private. If an installation fails, check the terminal output before ejecting.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| A finished download is missing from My Books | Return to Kobo and use **Import books**. Check **Downloads** for paused or incomplete jobs. |
+| A cover is missing | Check whether the book has an embedded cover. Connect to Wi-Fi for online thumbnails and check the cache setting. |
+| An update stops at “Unknown version” | Preserve the local file and compare it with the checkout before retrying. The installer stops to protect custom edits. |
+| You want to change the light while browsing | Open the top-left menu and select **Brightness and warmth**, or tap **Light** on a story. |
 
 ## Development
 
