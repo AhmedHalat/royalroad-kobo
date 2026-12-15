@@ -257,7 +257,7 @@ local function navBar(shelf,list,Buttons,width)
     for i,tab in ipairs(tabs) do
         local active=tab==list.tab
         local label=tab=="Downloads" and downloadLabel(shelf.rr) or tab
-        entries[i]={text=(active and "• " or "")..label,font_size=14,font_bold=active,
+        entries[i]={text=(active and "• " or "")..label,font_size=13,font_bold=active,
             callback=function() shelf:switch(tab) end}
     end
     return Buttons:new{width=width,buttons={entries}}
@@ -349,9 +349,9 @@ local function storyMenu(shelf, list, visible, missing, redraw)
     function Row:init()
         local r=self.story
         local w,h=self.dimen.w,self.dimen.h
-        local pad=px(15)
+        local pad=px(10)
         local width=w-2*pad
-        local cw=math.floor(math.min((h-px(16))/1.5,w*0.245,300))
+        local cw=math.floor(math.min((h-px(10))/1.5,w*0.245,300))
         local thumb=coverWidget(localCover(shelf.rr,r),cw,math.floor(cw*1.5))
         self.hasCover=thumb~=nil
         if thumb then width=width-cw-pad end
@@ -361,24 +361,27 @@ local function storyMenu(shelf, list, visible, missing, redraw)
                 max_width=max or width,fgcolor=ink or BB.COLOR_BLACK}
         end
         local author=r.author and r.author~="" and ("by "..r.author) or ""
-        local by=line(author,14,false,math.floor(width*0.33),BB.COLOR_DARK_GRAY)
+        local by=line(author,12,false,math.floor(width*0.33),BB.COLOR_DARK_GRAY)
         local heading=H:new{align="center",
-            line(r.title,20,true,width-by:getSize().w-px(9)),Inset:new{width=px(9)},by}
-        local tags=line(#r.tags>0 and table.concat(r.tags,"   ·   ") or r.status or "Royal Road",14,true)
+            line(r.title,17,true,width-by:getSize().w-px(6)),Inset:new{width=px(6)},by}
+        local tags=line(#r.tags>0 and table.concat(r.tags,"   ·   ") or r.status or "Royal Road",12,true)
         local stats={}
         if shelf.saved[r.id] then stats[#stats+1]="Saved" end
         if r.rating then stats[#stats+1]=string.format("★ %.2f",r.rating) end
         if r.word_count and tonumber(r.word_count) then stats[#stats+1]=math.floor(tonumber(r.word_count)/1000).."k words" end
         if r.chapters then stats[#stats+1]=r.chapters.." chapters" end
         if r.status and #r.tags>0 then stats[#stats+1]=r.status end
-        local meta=line(table.concat(stats,"     ·     "),13,false,width,BB.COLOR_DARK_GRAY)
-        local space=math.max(1,h-heading:getSize().h-tags:getSize().h-meta:getSize().h-px(30))
-        local snippet=space<px(23) and Gap:new{width=space} or Box:new{width=width,height=space,height_adjust=true,
-            height_overflow_show_ellipsis=true,face=Font:getFace("cfont",16),line_height=0.2,
+        local meta=line(table.concat(stats,"   ·   "),12,false,width,BB.COLOR_DARK_GRAY)
+        -- Reserve measured text, both outer margins and the divider before wrapping.
+        local margin,gap=px(4),px(2)
+        local fixed=heading:getSize().h+tags:getSize().h+meta:getSize().h
+        local space=math.max(1,h-fixed-2*margin-3*gap-px(1))
+        local snippet=space<px(19) and Gap:new{width=space} or Box:new{width=width,height=space,height_adjust=true,
+            height_overflow_show_ellipsis=true,face=Font:getFace("cfont",14),line_height=0.12,
             text=r.synopsis or "Tap for story details"}
-        local body=V:new{align="left",Gap:new{width=px(8)},heading,
-            Gap:new{width=px(3)},tags,Gap:new{width=px(5)},snippet,
-            Gap:new{width=px(4)},meta}
+        local body=V:new{align="left",Gap:new{width=margin},heading,
+            Gap:new{width=gap},tags,Gap:new{width=gap},snippet,
+            Gap:new{width=gap},meta}
         local content=H:new{align="center",Inset:new{width=pad}}
         if thumb then table.insert(content,thumb);table.insert(content,Inset:new{width=pad}) end
         table.insert(content,body)
@@ -454,7 +457,7 @@ local function storyMenu(shelf, list, visible, missing, redraw)
         local buttons={}
         local rr=shelf.rr
         local function add(label,fn)
-            buttons[#buttons+1]={text=label,font_size=15,callback=fn}
+            buttons[#buttons+1]={text=label,font_size=14,callback=fn}
         end
         if list.tab=="Library" then
             Library.toolbar(shelf,add)
@@ -544,7 +547,7 @@ local function storyMenu(shelf, list, visible, missing, redraw)
             }}
             UI:show(d)
         end,
-        attempted={},checked={},items_per_page=screen:getHeight()>screen:getWidth() and 3 or 2,
+        attempted={},checked={},items_per_page=screen:getHeight()>screen:getWidth() and 4 or 2,
         covers_fullscreen=true,is_borderless=true,is_popout=false,item_table=items,
         onMenuSelect=function(_,entry) if entry.idx then openRow(shelf,list,visible,entry.idx) end end,
         onReturn=function(this) shelf:remember() end}
@@ -721,13 +724,13 @@ function Shelf:detail(books,i,carousel,origin)
         local Line=require("ui/widget/linewidget")
         local function px(n) return screen:scaleBySize(n) end
         local w,h=screen:getWidth(),screen:getHeight()
-        local pad=px(15)
+        local pad=px(10)
         local width=w-pad*2-Scroll:getScrollbarWidth()
-        local cw=math.floor(math.min(width*0.32,h*0.18))
+        local cw=math.floor(math.min(width*0.28,h*0.16))
         local ch=math.floor(cw*1.5)
         local function text(s,size,bold,limit,ink)
             return Box:new{text=s,width=limit or width,face=Font:getFace("cfont",size),
-                bold=bold,line_height=0.24,fgcolor=ink or BB.COLOR_BLACK}
+                bold=bold,line_height=0.16,fgcolor=ink or BB.COLOR_BLACK}
         end
         local function space(n) return Gap:new{width=px(n)} end
         local function rule(n) return Line:new{dimen=Geom:new{w=n,h=px(1)},background=BB.COLOR_LIGHT_GRAY} end
@@ -754,7 +757,11 @@ function Shelf:detail(books,i,carousel,origin)
         end
         nav[#nav+1]=choice("Queue",function() rr:showDownloadStatus() end)
         if not carousel then table.insert(nav,2,choice("Light",function() device:showLightDialog() end)) end
-        local header=Buttons:new{width=w,buttons={nav}}
+        local function actionBar(buttons)
+            for _,button in ipairs(buttons) do button.font_size=14 end
+            return Buttons:new{width=w,buttons={buttons}}
+        end
+        local header=actionBar(nav)
         local function save()
             if self.saved[r.id] then self.saved[r.id]=nil
             else
@@ -790,7 +797,7 @@ function Shelf:detail(books,i,carousel,origin)
                 chapters,choice("Download",function() rr:processFiction(r.id) end),
             }
         end
-        local footer=Buttons:new{width=w,buttons={actions}}
+        local footer=actionBar(actions)
         page.footer=footer
         local cover=coverWidget(image,cw,ch)
         if not cover then
@@ -803,9 +810,9 @@ function Shelf:detail(books,i,carousel,origin)
         if d.rating then facts[#facts+1]=string.format("★ %.2f",d.rating) end
         if d.status then facts[#facts+1]=d.status end
         local col=width-cw-pad
-        local heading=V:new{align="left",text(d.title,23,true,col)}
+        local heading=V:new{align="left",text(d.title,20,true,col)}
         if d.author and d.author~="" then
-            table.insert(heading,space(5));table.insert(heading,text("by "..d.author,17,false,col))
+            table.insert(heading,space(3));table.insert(heading,text("by "..d.author,15,false,col))
         end
         if story then
             facts[#facts+1]=#(story.chapter_urls or {}).." downloaded"
@@ -813,23 +820,23 @@ function Shelf:detail(books,i,carousel,origin)
             if (story.unread_new_count or 0)>0 then facts[#facts+1]="+"..story.unread_new_count.." new" end
         end
         if #facts>0 then
-            table.insert(heading,space(10));table.insert(heading,text(table.concat(facts,"   ·   "),15,true,col))
+            table.insert(heading,space(7));table.insert(heading,text(table.concat(facts,"   ·   "),13,true,col))
         end
-        local body=V:new{align="left",space(12),H:new{align="top",cover,Inset:new{width=pad},heading}}
+        local body=V:new{align="left",space(8),H:new{align="top",cover,Inset:new{width=pad},heading}}
         local function add(widget) table.insert(body,widget) end
-        if #d.tags>0 then add(space(11));add(text(table.concat(d.tags,"   ·   "),15,true)) end
-        add(space(13));add(rule(width));add(space(11));add(text("Synopsis",19,true));add(space(6))
-        add(text(d.synopsis,17,false))
-        add(space(14));add(rule(width));add(space(11))
-        add(text(d.count and (d.count.." chapters") or "Chapters",19,true))
+        if #d.tags>0 then add(space(7));add(text(table.concat(d.tags,"   ·   "),13,true)) end
+        add(space(9));add(rule(width));add(space(7));add(text("Synopsis",17,true));add(space(4))
+        add(text(d.synopsis,15,false))
+        add(space(9));add(rule(width));add(space(7))
+        add(text(d.count and (d.count.." chapters") or "Chapters",17,true))
         for n=1,math.min(3,#d.chapters) do
-            add(space(6));add(text(n..".   "..d.chapters[n].title,16,false))
+            add(space(4));add(text(n..".   "..d.chapters[n].title,14,false))
         end
         if #d.chapters>3 then
-            add(space(7));add(text("Latest   ·   "..d.chapters[#d.chapters].title,15,true))
+            add(space(5));add(text("Latest   ·   "..d.chapters[#d.chapters].title,13,true))
         end
-        add(space(9));add(text(#d.chapters>0 and "Tap Chapters below to browse and preview." or "Chapter list unavailable.",14,false,nil,BB.COLOR_DARK_GRAY))
-        add(space(16))
+        add(space(6));add(text(#d.chapters>0 and "Tap Chapters below to browse and preview." or "Chapter list unavailable.",12,false,nil,BB.COLOR_DARK_GRAY))
+        add(space(11))
         local view=Scroll:new{show_parent=page,swipe_full_view=false,
             dimen=Geom:new{w=w,h=h-header:getSize().h-footer:getSize().h-2*px(1)},
             H:new{align="top",Inset:new{width=pad},body,Inset:new{width=pad}}}

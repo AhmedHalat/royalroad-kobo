@@ -4,7 +4,7 @@ Browse Royal Road in KOReader, queue EPUB downloads, then read in Kobo’s nativ
 
 | Discover | Story details |
 | :---: | :---: |
-| [![Rising Stars with filters and three story cards](docs/discover.png)](docs/discover.png) | [![A story with synopsis, chapter list and download controls](docs/details.png)](docs/details.png) |
+| [![Rising Stars with filters and four story cards](docs/discover.png)](docs/discover.png) | [![A story with synopsis, chapter list and download controls](docs/details.png)](docs/details.png) |
 
 *Illustrative previews with fictional books. These are mockups, and spacing and fonts may differ on the device. Select either image to enlarge it.*
 
@@ -17,6 +17,8 @@ Browse Royal Road in KOReader, queue EPUB downloads, then read in Kobo’s nativ
 5. Keep browsing while the queue runs. Once downloads finish, use **Return to Kobo**, then **NickelMenu → Import books**. Open **My Books** to read with Kobo’s font, margin and brightness controls.
 
 ## Where to find things
+
+Lists show four stories per page in portrait and two in landscape. Tap anywhere on a story row to open it.
 
 | Tab | What you can do |
 | --- | --- |
